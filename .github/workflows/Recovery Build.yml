@@ -164,13 +164,62 @@ jobs:
         lunch ${{ github.event.inputs.MAKEFILE_NAME }}-eng && make clean && make ${{ github.event.inputs.BUILD_TARGET }}image -j$(nproc --all)
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    - name: Collect build artifacts and diagnostics
+      run: |
+        mkdir -p diagnostics
+        DEVICE=${{ github.event.inputs.DEVICE_NAME }}
+        OUT_DIR=out/target/product/$DEVICE
+
+        # 1. boot.img 和 ramdisk
+        cp $OUT_DIR/boot.img diagnostics/
+        cp $OUT_DIR/ramdisk-recovery.img diagnostics/ 2>/dev/null || true
+
+        # 2. ramdisk 解包分析
+        echo "=== Ramdisk top-level files ===" > diagnostics/ramdisk_contents.txt
+        mkdir -p /tmp/ramdisk
+        cd /tmp/ramdisk
+        gunzip -c $GITHUB_WORKSPACE/workspace/$OUT_DIR/ramdisk-recovery.img | cpio -idm 2>/dev/null
+        find . -type f | sort >> $GITHUB_WORKSPACE/diagnostics/ramdisk_contents.txt
+        echo "=== Files > 50KB ===" >> $GITHUB_WORKSPACE/diagnostics/ramdisk_contents.txt
+        find . -type f -size +50k -exec ls -lh {} \; >> $GITHUB_WORKSPACE/diagnostics/ramdisk_contents.txt
+
+        # 3. 构建日志
+        cp out/verbose.log.gz diagnostics/ 2>/dev/null || true
+        cp out/error.log diagnostics/ 2>/dev/null || true
+
+        # 4. 关键输出文件大小
+        echo "=== Build output sizes ===" > diagnostics/build_sizes.txt
+        find $OUT_DIR -maxdepth 1 -type f -exec ls -lh {} \; >> diagnostics/build_sizes.txt
+        echo "=== recovery/root sizes ===" >> diagnostics/build_sizes.txt
+        du -sh $OUT_DIR/recovery/root/ >> diagnostics/build_sizes.txt 2>/dev/null || true
+
+        # 5. 设备树配置文件（不含 prebuilt 大文件）
+        mkdir -p diagnostics/device_tree
+        cp device/zyb/$DEVICE/*.mk diagnostics/device_tree/ 2>/dev/null || true
+        cp device/zyb/$DEVICE/*.rc diagnostics/device_tree/ 2>/dev/null || true
+        cp device/zyb/$DEVICE/recovery/root/system/etc/recovery.fstab diagnostics/device_tree/ 2>/dev/null || true
+
+        # 6. 打包
+        tar czf $GITHUB_WORKSPACE/diagnostics.tar.gz -C $GITHUB_WORKSPACE diagnostics
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Upload diagnostics
+      uses: softprops/action-gh-release@v2
+      with:
+        files: diagnostics.tar.gz
+        name: ${{ github.event.inputs.DEVICE_NAME }}-debug-${{ github.run_id }}
+        tag_name: debug-${{ github.run_id }}
+        body: |
+          Build diagnostics for ${{ github.event.inputs.DEVICE_NAME }}
+          Manifest: ${{ github.event.inputs.MANIFEST_BRANCH }}
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
     - name: Upload to Release
       uses: softprops/action-gh-release@v2
       with:
         files: | 
           workspace/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/${{ github.event.inputs.BUILD_TARGET }}.img
-          workspace/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/*.zip
-          workspace/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/*vendor*.img
         name: ${{ github.event.inputs.DEVICE_NAME }}-${{ github.run_id }}
         tag_name: ${{ github.run_id }}
         body: |
