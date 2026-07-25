@@ -124,6 +124,9 @@ jobs:
     - name: Clone device tree
       run: |
         git clone ${{ github.event.inputs.DEVICE_TREE_URL }} -b ${{ github.event.inputs.DEVICE_TREE_BRANCH }} ./${{ github.event.inputs.DEVICE_PATH }}
+        cd ./${{ github.event.inputs.DEVICE_PATH }}
+        echo "Device tree commit: $(git rev-parse HEAD)"
+        git log -1 --oneline
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Clone common tree
